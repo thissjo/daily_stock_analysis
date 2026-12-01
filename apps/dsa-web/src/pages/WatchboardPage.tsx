@@ -160,7 +160,16 @@ function StatTile({ label, value, detail, tone }: { label: string; value: string
   );
 }
 
-function quoteLabel(position: PortfolioPositionItem, text: typeof COPY.zh): { label: string; variant: 'success' | 'warning' | 'danger' | 'default' } {
+type QuoteStatusText = {
+  live: string;
+  close: string;
+  stale: string;
+  missing: string;
+  partial: string;
+  unavailable: string;
+};
+
+function quoteLabel(position: PortfolioPositionItem, text: QuoteStatusText): { label: string; variant: 'success' | 'warning' | 'danger' | 'default' } {
   if (position.priceAvailable === false || position.priceSource === 'missing') {
     return { label: text.missing, variant: 'danger' };
   }

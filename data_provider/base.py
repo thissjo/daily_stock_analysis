@@ -2531,7 +2531,8 @@ class DataFetcherManager:
         return quote
     
     def get_realtime_quote(self, stock_code: str, *, log_final_failure: bool = True,
-                           analysis_target: Optional[AnalysisTarget] = None):
+                           analysis_target: Optional[AnalysisTarget] = None,
+                           supplement_fields: bool = True):
         """
         获取实时行情数据（自动故障切换）
         
@@ -2547,6 +2548,7 @@ class DataFetcherManager:
             stock_code: 股票代码
             log_final_failure: Whether to emit the final "all sources failed"
                 summary log when no realtime quote is available.
+            supplement_fields: Fetch extra valuation and volume fields from secondary sources.
             
         Returns:
             UnifiedRealtimeQuote 对象，所有数据源都失败则返回 None
@@ -2722,7 +2724,7 @@ class DataFetcherManager:
                         mapped = source_map.get(source)
                         if mapped is None:
                             continue
-                        if not self._quote_needs_supplement(primary_quote):
+                        if not supplement_fields or not self._quote_needs_supplement(primary_quote):
                             break
                         fetcher_name, fetcher_kw = mapped
                         self._supplement_quote(stock_code, primary_quote, fetcher_name, **fetcher_kw, **target_kwargs)
@@ -2863,7 +2865,10 @@ class DataFetcherManager:
                         operation="get_realtime_quote",
                         success=True,
                         latency_ms=int((time.time() - attempt_start) * 1000),
-                        fallback_to=fallback_to if primary_quote is None and self._quote_needs_supplement(quote) else None,
+                        fallback_to=(
+                            fallback_to if primary_quote is None and supplement_fields
+                            and self._quote_needs_supplement(quote) else None
+                        ),
                         record_count=1,
                     )
                     if primary_quote is None:
@@ -2872,7 +2877,7 @@ class DataFetcherManager:
                         primary_fallback_from = failed_sources[0] if failed_sources else None
                         logger.info(f"[realtime quote] {stock_code} fetched (source: {source})")
                         # If all key supplementary fields are present, return early
-                        if not self._quote_needs_supplement(primary_quote):
+                        if not supplement_fields or not self._quote_needs_supplement(primary_quote):
                             return self._enrich_realtime_quote(
                                 primary_quote,
                                 fallback_from=primary_fallback_from,

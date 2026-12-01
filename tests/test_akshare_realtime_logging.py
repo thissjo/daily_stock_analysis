@@ -344,3 +344,24 @@ def test_limit_up_pool_zero_pads_first_seal_times_before_sorting(monkeypatch, ak
     assert [row["code"] for row in result] == ["000001", "000003", "000002"]
     assert result[0]["first_limit_time"] == "092500"
     assert result[0]["last_limit_time"] == "093000"
+
+
+@pytest.mark.parametrize("source,endpoint,payload,expected_source", [
+    ("tencent", TENCENT_REALTIME_ENDPOINT, _make_tencent_payload(), "tencent"),
+    ("sina", SINA_REALTIME_ENDPOINT, _make_sina_payload(), "akshare_sina"),
+])
+def test_etf_quote_honors_direct_source(monkeypatch, akshare_fetcher, source, endpoint, payload, expected_source):
+    breaker = _DummyCircuitBreaker()
+    monkeypatch.setattr("data_provider.akshare_fetcher.get_realtime_circuit_breaker", lambda: breaker)
+
+    def fetch(url, **kwargs):
+        assert f"{endpoint}=sh588200" in url
+        return _DummyResponse(200, payload)
+
+    monkeypatch.setattr("data_provider.akshare_fetcher.requests.get", fetch)
+    quote = akshare_fetcher.get_realtime_quote("588200", source=source)
+
+    assert quote is not None
+    assert quote.source.value == expected_source
+    assert quote.quote_type == "ETF"
+    assert quote.provider_timestamp == "2026-03-08T15:00:00+08:00"

@@ -1128,7 +1128,7 @@ class AkshareFetcher(BaseFetcher):
             return None
         elif _is_hk_code(stock_code):
             return self._get_hk_realtime_quote(stock_code)
-        elif _is_etf_code(stock_code):
+        elif _is_etf_code(stock_code) and source not in {"tencent", "sina"}:
             source_key = "akshare_etf"
             if not circuit_breaker.is_available(source_key):
                 logger.info(f"[Circuit Breaker] Data source {source_key} is open, skipping")
@@ -1139,7 +1139,7 @@ class AkshareFetcher(BaseFetcher):
             if not circuit_breaker.is_available(source_key):
                 logger.info(f"[Circuit Breaker] Data source {source_key} is open, skipping")
                 return None
-            # 普通 A 股：根据 source 选择数据源
+            # 个股和 ETF 均可通过腾讯或新浪获取单标的报价。
             if source == "sina":
                 return self._get_stock_realtime_quote_sina(stock_code)
             elif source == "tencent":
@@ -1380,6 +1380,7 @@ class AkshareFetcher(BaseFetcher):
                 code=stock_code,
                 name=fields[0],
                 source=RealtimeSource.AKSHARE_SINA,
+                quote_type="ETF" if _is_etf_code(stock_code) else None,
                 provider_timestamp=_cn_quote_timestamp(f"{fields[30]} {fields[31]}", "%Y-%m-%d %H:%M:%S"),
                 price=price,
                 change_pct=change_pct,
@@ -1527,6 +1528,7 @@ class AkshareFetcher(BaseFetcher):
                 code=stock_code,
                 name=fields[1] if len(fields) > 1 else "",
                 source=RealtimeSource.TENCENT,
+                quote_type="ETF" if _is_etf_code(stock_code) else None,
                 provider_timestamp=_cn_quote_timestamp(fields[30], "%Y%m%d%H%M%S"),
                 price=safe_float(fields[3]),
                 change_pct=safe_float(fields[32]),

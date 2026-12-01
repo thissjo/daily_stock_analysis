@@ -44,7 +44,7 @@ class StockService:
             from data_provider.base import DataFetcherManager
             
             manager = DataFetcherManager()
-            quote = manager.get_realtime_quote(stock_code)
+            quote = manager.get_realtime_quote(stock_code, supplement_fields=False)
             
             if quote is None:
                 logger.warning(f"Failed to get realtime quote for {stock_code}")

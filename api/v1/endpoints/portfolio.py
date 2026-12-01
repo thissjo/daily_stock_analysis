@@ -7,12 +7,13 @@ import logging
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import JSONResponse
 
 from api.v1.errors import api_error
 from api.v1.schemas.analysis import DuplicateTaskErrorResponse, TaskAccepted
 from api.v1.schemas.common import ErrorResponse
+from api.v1.schemas.intraday import IntradaySettings
 from api.v1.schemas.portfolio import (
     PortfolioAccountCreateRequest,
     PortfolioAccountItem,
@@ -35,6 +36,7 @@ from api.v1.schemas.portfolio import (
     PortfolioTradeListResponse,
     PortfolioTradeCreateRequest,
 )
+from src.repositories.intraday_repo import read_intraday_settings, write_intraday_settings
 from src.services.task_queue import get_task_queue
 from src.services.portfolio_import_service import PortfolioImportService
 from src.services.portfolio_risk_service import PortfolioRiskService
@@ -676,3 +678,18 @@ def get_risk_report(
         raise _bad_request(exc)
     except Exception as exc:
         raise _internal_error("Get risk report failed", exc)
+
+
+@router.get("/intraday-settings", response_model=IntradaySettings)
+def get_intraday_settings(response: Response) -> IntradaySettings:
+    response.headers["Cache-Control"] = "no-store"
+    payload = read_intraday_settings()
+    return IntradaySettings.model_validate_json(payload) if payload else IntradaySettings()
+
+
+@router.put("/intraday-settings", response_model=IntradaySettings)
+def put_intraday_settings(request: IntradaySettings) -> IntradaySettings:
+    updated = request.model_copy(update={"revision": request.revision + 1})
+    if not write_intraday_settings(request.revision, updated.model_dump_json(by_alias=True)):
+        raise _conflict_error(error="intraday_settings_conflict", message="Settings changed on another page. Reload and retry.")
+    return updated

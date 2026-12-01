@@ -69,6 +69,28 @@ class PortfolioApiTestCase(unittest.TestCase):
         os.environ.pop("DATABASE_PATH", None)
         self.temp_dir.cleanup()
 
+    def test_intraday_settings_sync_and_reject_stale_revision(self) -> None:
+        path = "/api/v1/portfolio/intraday-settings"
+        empty = self.client.get(path)
+        self.assertEqual(empty.json(), {"revision": 0, "rules": [], "accounts": {}})
+        data = {
+            **empty.json(),
+            "accounts": {
+                "1": {
+                    "debt": 3000, "ratio": 210, "netOther": -500, "target": 10000,
+                    "at": "2026-12-01T10:00:00+08:00",
+                },
+            },
+        }
+        saved = self.client.put(path, json=data)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["revision"], 1)
+        other_client = TestClient(self.client.app)
+        self.assertEqual(other_client.get(path).json(), saved.json())
+        self.assertEqual(other_client.put(path, json=data).status_code, 409)
+        self.assertEqual(other_client.put(path, json={**saved.json(), "accounts": {}}).json()["revision"], 2)
+        self.assertEqual(self.client.get(path).json()["accounts"], {})
+
     def _save_close(self, symbol: str, on_date: date, close: float) -> None:
         df = pd.DataFrame(
             [

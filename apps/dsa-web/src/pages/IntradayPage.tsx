@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import apiClient from '../api';
 import { portfolioApi } from '../api/portfolio';
 import { stocksApi } from '../api/stocks';
 import type { StockQuote } from '../api/stocks';
@@ -8,6 +9,7 @@ import { useUiLanguage } from '../contexts/UiLanguageContext';
 import type { PortfolioAccountSnapshot } from '../types/portfolio';
 
 const CONTROL_CLASS = 'input-surface input-focus-glow h-10 rounded-lg border px-3 text-sm';
+const SETTINGS_PATH = '/api/v1/portfolio/intraday-settings';
 const STORAGE_KEY = 'dsa.intraday.v1';
 const DEFAULT_SYMBOLS = ['300604', '300223', '588200'];
 const REFRESH_MS = 45_000;
@@ -26,7 +28,7 @@ type Rule = {
   metric: Metric;
   threshold: number;
   active?: boolean;
-  event?: { at: string; source: string; value: number; price: number };
+  event?: { at: string; source: string; value: number; price: number } | null;
 };
 type AccountInput = {
   debt: number;
@@ -36,6 +38,8 @@ type AccountInput = {
   at: string;
 };
 type Settings = { rules: Rule[]; accounts: Record<number, AccountInput> };
+type StoredSettings = Settings & { revision: number };
+const EMPTY_SETTINGS: StoredSettings = { revision: 0, rules: [], accounts: {} };
 type Quotes = Record<string, StockQuote | undefined>;
 
 function normalizeSymbol(symbol: string): string {
@@ -45,9 +49,9 @@ function normalizeSymbol(symbol: string): string {
 
 function loadSettings(): Settings {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') ?? { rules: [], accounts: {} };
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') ?? EMPTY_SETTINGS;
   } catch {
-    return { rules: [], accounts: {} };
+    return EMPTY_SETTINGS;
   }
 }
 
@@ -95,7 +99,8 @@ export default function IntradayPage() {
   const { language } = useUiLanguage();
   const en = language === 'en';
   const t = (zh: string, english: string) => en ? english : zh;
-  const [settings, setSettings] = useState(loadSettings);
+  const [settings, setSettings] = useState(EMPTY_SETTINGS);
+  const [settingsReady, setSettingsReady] = useState(false);
   const [accounts, setAccounts] = useState<PortfolioAccountSnapshot[]>([]);
   const [accountId, setAccountId] = useState<number>();
   const [quotes, setQuotes] = useState<Quotes>({});
@@ -113,14 +118,22 @@ export default function IntradayPage() {
   const symbolsKey = [...new Set([...DEFAULT_SYMBOLS, ...quantities.keys(),
     ...settings.rules.map(({ symbol }) => symbol)])].join(',');
 
-  useEffect(() => {
+  const acceptSettings = useCallback((incoming: StoredSettings) => {
+    setSettings((current) => incoming.revision >= current.revision ? incoming : current);
+    setSettingsReady(true);
+  }, []);
+
+  const saveSettings = useCallback(async (updated: StoredSettings, showError = true) => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+      const response = await apiClient.put<StoredSettings>(SETTINGS_PATH, updated);
+      acceptSettings(response.data);
       setStorageFailed(false);
+      return true;
     } catch {
-      setStorageFailed(true);
+      if (showError) setStorageFailed(true);
+      return false;
     }
-  }, [settings]);
+  }, [acceptSettings]);
 
   useEffect(() => {
     let disposed = false;
@@ -131,15 +144,33 @@ export default function IntradayPage() {
       if (busy || document.hidden) return;
       busy = true;
       try {
-        const [snapshot, ...results] = await Promise.allSettled([
+        const [snapshot, remoteSettings, ...results] = await Promise.allSettled([
           portfolioApi.getSnapshot({ readOnly: true }),
+          apiClient.get<StoredSettings>(SETTINGS_PATH, { signal: controller.signal }),
           ...symbolsKey.split(',').map(async (symbol) => [symbol, await stocksApi.getQuote(symbol, controller.signal)] as const),
         ] as const);
         if (disposed) return;
         const nextQuotes = Object.fromEntries(results.flatMap((result) =>
           result.status === 'fulfilled' ? [result.value] : []));
         setQuotes(nextQuotes);
-        setSettings((previous) => ({ ...previous, rules: evaluateRules(previous.rules, nextQuotes) }));
+        if (remoteSettings.status === 'fulfilled') {
+          const stored = remoteSettings.value.data;
+          acceptSettings(stored);
+          const legacy = stored.revision === 0 ? loadSettings() : EMPTY_SETTINGS;
+          const migrate = legacy.rules.length > 0 || Object.keys(legacy.accounts).length > 0;
+          if (migrate) {
+            await saveSettings({ ...legacy, revision: 0 });
+          } else {
+            const rules = evaluateRules(stored.rules, nextQuotes);
+            if (rules.some((rule, index) => rule !== stored.rules[index])) {
+              await saveSettings({ ...stored, rules }, false);
+            }
+          }
+        } else {
+          setStorageFailed(true);
+          setSettingsReady(false);
+        }
+        if (disposed) return;
         setPending(false);
         setFailed(snapshot.status === 'rejected');
         setAccounts(snapshot.status === 'fulfilled' ? snapshot.value.accounts.filter((item) =>
@@ -160,7 +191,7 @@ export default function IntradayPage() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [symbolsKey]);
+  }, [symbolsKey, acceptSettings, saveSettings]);
 
   const rows = [...new Set([...DEFAULT_SYMBOLS, ...quantities.keys()])].map((symbol) => {
     const quantity = quantities.get(symbol);
@@ -190,7 +221,7 @@ export default function IntradayPage() {
       at: new Date().toISOString(),
     };
     if (![input.debt, input.ratio, input.netOther, input.target].every(Number.isFinite)) return;
-    setSettings((previous) => ({ ...previous, accounts: { ...previous.accounts, [accountKey]: input } }));
+    void saveSettings({ ...settings, accounts: { ...settings.accounts, [accountKey]: input } });
   }
 
   function addRule(event: FormEvent<HTMLFormElement>) {
@@ -210,7 +241,7 @@ export default function IntradayPage() {
     }
     if (!symbolsKey.split(',').includes(symbol) || !Number.isFinite(threshold)) return;
     const rule: Rule = { id: String(Date.now()) + Math.random().toString(36).slice(2), symbol, metric, direction, threshold };
-    setSettings((previous) => ({ ...previous, rules: [...previous.rules, rule] }));
+    void saveSettings({ ...settings, rules: [...settings.rules, rule] });
   }
 
   return (
@@ -223,7 +254,7 @@ export default function IntradayPage() {
         </div>
         <Link className="btn-secondary" to="/portfolio">{t('管理持仓', 'Manage holdings')}</Link>
       </header>
-      {storageFailed && <p role="alert">{t('浏览器存储不可用，设置仅保留在当前页面。', 'Browser storage is unavailable. Settings last until this page closes.')}</p>}
+      {storageFailed && <p role="alert">{t('设置同步失败。请刷新页面，核对最新数据后重试。', 'Settings sync failed. Reload, check the latest values, and retry.')}</p>}
       <section className="space-y-4 rounded-xl border border-current/15 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-semibold">{t('融资账户', 'Margin account')}</h2>
@@ -249,7 +280,7 @@ export default function IntradayPage() {
         </dl>
         {account && <details>
           <summary className="cursor-pointer">{t('录入券商数据与回本目标', 'Enter broker data and break-even target')}</summary>
-          <form key={accountKey} onSubmit={saveFinancing} className="mt-3 grid gap-3 sm:grid-cols-2">
+          <form key={`${accountKey}-${financing?.at ?? ''}`} onSubmit={saveFinancing} className="mt-3 grid gap-3 sm:grid-cols-2">
             {([
               ['debt', t('融资余额（元）', 'Margin debt (CNY)'), 0],
               ['ratio', t('维持担保比例（%）', 'Collateral ratio (%)'), 0],
@@ -261,7 +292,7 @@ export default function IntradayPage() {
             </label>)}
             <p className="text-sm sm:col-span-2">{t('估算净资产用持仓市值加录入的其他净资产，再减融资余额。入金、出金后请同步调整回本目标。',
               'Estimated equity uses holdings value plus other net assets less margin debt. Update the break-even target after cash transfers.')}</p>
-            <button className="btn-primary justify-self-start" type="submit">{t('保存', 'Save')}</button>
+            <button className="btn-primary justify-self-start" type="submit" disabled={!settingsReady}>{t('保存', 'Save')}</button>
           </form>
         </details>}
       </section>
@@ -318,7 +349,7 @@ export default function IntradayPage() {
             <input name="threshold" type="number" step="any" required
               onInput={(event) => event.currentTarget.setCustomValidity('')} className={`${CONTROL_CLASS} w-28`} />
           </label>
-          <button className="btn-primary" type="submit">{t('添加提醒', 'Add alert')}</button>
+          <button className="btn-primary" type="submit" disabled={!settingsReady}>{t('添加提醒', 'Add alert')}</button>
         </form>
         <ul aria-live="polite" className="divide-y divide-current/10">
           {settings.rules.map((rule) => <li className="flex flex-wrap items-center justify-between gap-2 py-2" key={rule.id}>
@@ -329,9 +360,9 @@ export default function IntradayPage() {
                 {rule.metric === 'change' ? '%' : ' CNY'} · {t('现价', 'Price')} {money.format(rule.event.price)} · {rule.event.source}
               </p>}
             </div>
-            <button type="button" className="btn-secondary" onClick={() => setSettings((previous) => ({
-              ...previous, rules: previous.rules.filter(({ id }) => id !== rule.id),
-            }))}>{t('删除', 'Delete')}</button>
+            <button type="button" className="btn-secondary" disabled={!settingsReady} onClick={() => void saveSettings({
+              ...settings, rules: settings.rules.filter(({ id }) => id !== rule.id),
+            })}>{t('删除', 'Delete')}</button>
           </li>)}
         </ul>
       </section>

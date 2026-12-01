@@ -3,12 +3,22 @@ import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import IntradayPage from '../IntradayPage';
 
-const { quote, snapshot } = vi.hoisted(() => ({ quote: vi.fn(), snapshot: vi.fn() }));
+const { quote, snapshot, get, put } = vi.hoisted(() => ({
+  quote: vi.fn(), snapshot: vi.fn(), get: vi.fn(), put: vi.fn(),
+}));
+vi.mock('../../api', () => ({ default: { get, put } }));
 vi.mock('../../api/stocks', () => ({ stocksApi: { getQuote: quote } }));
 vi.mock('../../api/portfolio', () => ({ portfolioApi: { getSnapshot: snapshot } }));
 
 it('estimates account equity and only rearms an alert after a fresh in-session quote exits its range', async () => {
   localStorage.clear();
+  let stored = { revision: 0, accounts: {}, rules: [] };
+  get.mockImplementation(async () => ({ data: stored }));
+  put.mockImplementation(async (_path, newSettings) => {
+    expect(newSettings.revision).toBe(stored.revision);
+    stored = { ...newSettings, revision: stored.revision + 1 };
+    return { data: stored };
+  });
   snapshot.mockResolvedValue({ accounts: [{
     accountId: 1, accountName: '测试账户', market: 'cn', baseCurrency: 'CNY',
     positions: [{ symbol: '300604', quantity: 100, market: 'cn', currency: 'CNY' }],
@@ -20,7 +30,7 @@ it('estimates account equity and only rearms an alert after a fresh in-session q
     currentPrice: price, prevClose: 100, changePercent: price - 100,
     providerTimestamp: new Date(Date.now() - age).toISOString(), source: 'tencent', marketPhase: phase,
   }));
-  render(<MemoryRouter><IntradayPage /></MemoryRouter>);
+  const page = render(<MemoryRouter><IntradayPage /></MemoryRouter>);
   await screen.findByText('测试账户');
   for (const [name, value] of [
     ['融资余额（元）', '3000'], ['维持担保比例（%）', '210'],
@@ -29,10 +39,10 @@ it('estimates account equity and only rearms an alert after a fresh in-session q
     fireEvent.change(screen.getByLabelText(name), { target: { value } });
   }
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
-  expect(screen.getByText(/8,000\.00/)).toBeInTheDocument();
+  await screen.findByText(/8,000\.00/);
   expect(screen.getByText(/2,000\.00/)).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('阈值'), { target: { value: '104' } });
-  fireEvent.click(screen.getByRole('button', { name: '添加提醒' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '添加提醒' })); });
 
   async function refresh() {
     await act(async () => { fireEvent(document, new Event('visibilitychange')); });
@@ -57,4 +67,9 @@ it('estimates account equity and only rearms an alert after a fresh in-session q
   price = 106;
   await refresh();
   await waitFor(() => expect(screen.getByText(/最近触发/)).toHaveTextContent('106 CNY'));
+  page.unmount();
+  localStorage.clear();
+  render(<MemoryRouter><IntradayPage /></MemoryRouter>);
+  await screen.findByText(/最近触发/);
+  expect(screen.getByText('融资余额', { exact: true }).nextElementSibling).toHaveTextContent('3,000.00');
 });

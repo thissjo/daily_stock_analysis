@@ -17,7 +17,7 @@ const COPY = {
     description: '集中查看 A 股持仓、组合风险与行情数据状态。',
     refresh: '立即刷新',
     refreshing: '刷新中…',
-    autoRefresh: '交易时段每 60 秒自动刷新',
+    autoRefresh: '工作日盘中每 60 秒自动刷新',
     lastRefresh: '本页刷新时间',
     account: '账户',
     equity: '账户权益',
@@ -59,7 +59,7 @@ const COPY = {
     allHealthy: '持仓行情数据正常',
     needsAttention: '部分持仓缺少行情或数据可能过期',
     noRiskData: '风险数据暂不可用',
-    tradingHint: '自动刷新仅在中国 A 股交易时段且页面可见时执行；休市期间可手动刷新。',
+    tradingHint: '自动刷新按中国时间周一至周五 9:30–11:30、13:00–15:00执行，且页面需保持可见；节假日或临时休市以行情数据状态为准。',
     financeBadge: '未接入',
   },
   en: {
@@ -67,7 +67,7 @@ const COPY = {
     description: 'A focused view of A-share holdings, portfolio risk, and quote quality.',
     refresh: 'Refresh now',
     refreshing: 'Refreshing…',
-    autoRefresh: 'Auto-refreshes every 60 seconds during trading sessions',
+    autoRefresh: 'Auto-refreshes every 60 seconds during weekday trading hours',
     lastRefresh: 'Page refreshed',
     account: 'Account',
     equity: 'Account equity',
@@ -109,7 +109,7 @@ const COPY = {
     allHealthy: 'Quote data is available for all holdings',
     needsAttention: 'Some holdings have missing or potentially stale quotes',
     noRiskData: 'Risk data is unavailable',
-    tradingHint: 'Auto-refresh runs only during China A-share trading sessions while this page is visible. Refresh manually outside market hours.',
+    tradingHint: 'Auto-refresh runs Monday–Friday, 9:30–11:30 and 13:00–15:00 China time, while this page is visible. Quote status still comes from the data provider, including on holidays or special closures.',
     financeBadge: 'Not connected',
   },
 } as const;
@@ -242,6 +242,9 @@ const WatchboardPage: React.FC = () => {
 
   useEffect(() => {
     if (accountId == null) return undefined;
+    setSnapshot(null);
+    setRisk(null);
+    setRiskError(false);
     void load(true);
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible' && isChinaTradingSession()) {
@@ -412,11 +415,11 @@ const WatchboardPage: React.FC = () => {
             )}
           </Card>
 
-          {hasQuoteIssue ? (
+          {positions.length > 0 ? (hasQuoteIssue ? (
             <InlineAlert variant="warning" title={text.priceQuality} message={text.needsAttention} />
           ) : (
             <InlineAlert variant="success" title={text.priceQuality} message={text.allHealthy} />
-          )}
+          )) : null}
           <p className="text-xs text-muted-text">{text.tradingHint}</p>
         </>
       ) : null}

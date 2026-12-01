@@ -34,7 +34,26 @@ export type StockHistoryResponse = {
   ohlcSynthesized?: boolean | null;
 };
 
+export type StockQuote = {
+  stockName?: string | null;
+  currentPrice: number;
+  prevClose?: number | null;
+  changePercent?: number | null;
+  source?: string | null;
+  providerTimestamp?: string | null;
+  quoteDate?: string | null;
+  isStale?: boolean | null;
+  marketPhase?: string | null;
+};
+
 export const stocksApi = {
+  async getQuote(code: string, signal?: AbortSignal): Promise<StockQuote> {
+    const response = await apiClient.get<Record<string, unknown>>(
+      `/api/v1/stocks/${encodeURIComponent(code)}/quote`, { signal },
+    );
+    return toCamelCase<StockQuote>(response.data);
+  },
+
   async extractFromImage(file: File): Promise<ExtractFromImageResponse> {
     const formData = new FormData();
     formData.append('file', file);

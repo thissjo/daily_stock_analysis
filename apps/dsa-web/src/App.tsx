@@ -18,6 +18,7 @@ import { useAgentChatStore } from './stores/agentChatStore';
 import { resolveLoginRedirect } from './utils/loginRedirect';
 import './App.css';
 
+const IntradayPage = lazy(() => import('./pages/IntradayPage'));
 const HomePage = lazy(() => import('./pages/HomePage'));
 const BacktestPage = lazy(() => import('./pages/BacktestPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
@@ -90,6 +91,7 @@ const AppContent: React.FC = () => {
 const routeChildren = [
   { path: '/', element: <HomePage /> },
   { path: '/chat', element: <ChatPage /> },
+  { path: '/intraday', element: <IntradayPage /> },
   { path: '/portfolio', element: <PortfolioPage /> },
   { path: '/decision-signals', element: <DecisionSignalsPage /> },
   { path: '/screening', element: <StockScreeningPage /> },

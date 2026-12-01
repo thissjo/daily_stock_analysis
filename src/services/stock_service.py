@@ -63,7 +63,12 @@ class StockService:
             # - pre_close -> prev_close
             # - volume -> volume
             # - amount -> amount
+            source = getattr(quote, "source", None)
             return {
+                "source": getattr(source, "value", None),
+                "provider_timestamp": getattr(quote, "provider_timestamp", None),
+                "quote_date": getattr(quote, "quote_date", None),
+                "is_stale": getattr(quote, "is_stale", None),
                 "stock_code": getattr(quote, "code", stock_code),
                 "stock_name": getattr(quote, "name", None),
                 "current_price": getattr(quote, "price", 0.0) or 0.0,

@@ -425,6 +425,7 @@ def get_snapshot(
         True,
         description="Whether today's snapshot should try realtime quotes before historical close fallback",
     ),
+    read_only: bool = Query(False, description="Skip live quotes and persistent snapshot writes"),
 ) -> PortfolioSnapshotResponse:
     service = PortfolioService()
     try:
@@ -433,6 +434,7 @@ def get_snapshot(
             as_of=as_of,
             cost_method=cost_method,
             include_realtime=include_realtime,
+            **({"read_only": True} if read_only else {}),
         )
         return PortfolioSnapshotResponse(**data)
     except ValueError as exc:

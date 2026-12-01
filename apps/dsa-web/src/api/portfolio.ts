@@ -28,6 +28,7 @@ type SnapshotQuery = {
   asOf?: string;
   costMethod?: PortfolioCostMethod;
   includeRealtime?: boolean;
+  readOnly?: boolean;
 };
 
 type FxRefreshQuery = {
@@ -68,6 +69,7 @@ function buildSnapshotParams(query: SnapshotQuery): Record<string, string | numb
   if (query.costMethod) {
     params.cost_method = query.costMethod;
   }
+  if (query.readOnly) params.read_only = 'true';
   if (query.includeRealtime !== undefined) {
     params.include_realtime = query.includeRealtime ? 'true' : 'false';
   }

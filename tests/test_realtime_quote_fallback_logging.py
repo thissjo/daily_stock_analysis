@@ -250,3 +250,22 @@ def test_pipeline_logs_disabled_realtime_once_without_fetching_quote(caplog):
         if "using historical closing price" in record.message
     ]
     assert downgrade_logs == ["贵州茅台(600519) realtime quote disabled, using historical closing price"]
+
+
+@patch("src.config.get_config")
+def test_basic_quote_skips_supplement_after_first_valid_price(mock_get_config):
+    mock_get_config.return_value = SimpleNamespace(
+        enable_realtime_quote=True,
+        realtime_source_priority="efinance,akshare_em",
+    )
+    primary = _make_quote(source=RealtimeSource.EFINANCE)
+    supplement = _make_quote(source=RealtimeSource.AKSHARE_EM, volume_ratio=1.7)
+    manager = DataFetcherManager(fetchers=[
+        _DummyFetcher("EfinanceFetcher", 0, result=primary),
+        _DummyFetcher("AkshareFetcher", 1, result=supplement),
+    ])
+
+    quote = manager.get_realtime_quote("588200", supplement_fields=False)
+
+    assert quote is primary
+    assert quote.volume_ratio is None

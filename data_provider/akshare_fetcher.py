@@ -31,6 +31,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Optional, Dict, Any, List, Tuple
 
 import pandas as pd
@@ -157,6 +158,14 @@ def _is_hk_code(stock_code: str) -> bool:
         return numeric_part.isdigit() and 1 <= len(numeric_part) <= 5
     # 无前缀时，4-5位纯数字才视为港股（A 股 / BSE 全部为 6 位，不冲突）
     return code.isdigit() and 4 <= len(code) <= 5
+
+
+def _cn_quote_timestamp(value: str, pattern: str) -> Optional[str]:
+    try:
+        timestamp = datetime.strptime(value.strip(), pattern)
+    except ValueError:
+        return None
+    return timestamp.replace(tzinfo=ZoneInfo("Asia/Shanghai")).isoformat()
 
 
 def _normalize_tencent_volume(fields: List[str]) -> Optional[int]:
@@ -1119,7 +1128,7 @@ class AkshareFetcher(BaseFetcher):
             return None
         elif _is_hk_code(stock_code):
             return self._get_hk_realtime_quote(stock_code)
-        elif _is_etf_code(stock_code):
+        elif _is_etf_code(stock_code) and source not in {"tencent", "sina"}:
             source_key = "akshare_etf"
             if not circuit_breaker.is_available(source_key):
                 logger.info(f"[Circuit Breaker] Data source {source_key} is open, skipping")
@@ -1130,7 +1139,7 @@ class AkshareFetcher(BaseFetcher):
             if not circuit_breaker.is_available(source_key):
                 logger.info(f"[Circuit Breaker] Data source {source_key} is open, skipping")
                 return None
-            # 普通 A 股：根据 source 选择数据源
+            # 个股和 ETF 均可通过腾讯或新浪获取单标的报价。
             if source == "sina":
                 return self._get_stock_realtime_quote_sina(stock_code)
             elif source == "tencent":
@@ -1371,6 +1380,8 @@ class AkshareFetcher(BaseFetcher):
                 code=stock_code,
                 name=fields[0],
                 source=RealtimeSource.AKSHARE_SINA,
+                quote_type="ETF" if _is_etf_code(stock_code) else None,
+                provider_timestamp=_cn_quote_timestamp(f"{fields[30]} {fields[31]}", "%Y-%m-%d %H:%M:%S"),
                 price=price,
                 change_pct=change_pct,
                 change_amount=change_amount,
@@ -1517,6 +1528,8 @@ class AkshareFetcher(BaseFetcher):
                 code=stock_code,
                 name=fields[1] if len(fields) > 1 else "",
                 source=RealtimeSource.TENCENT,
+                quote_type="ETF" if _is_etf_code(stock_code) else None,
+                provider_timestamp=_cn_quote_timestamp(fields[30], "%Y%m%d%H%M%S"),
                 price=safe_float(fields[3]),
                 change_pct=safe_float(fields[32]),
                 change_amount=safe_float(fields[31]) if len(fields) > 31 else None,

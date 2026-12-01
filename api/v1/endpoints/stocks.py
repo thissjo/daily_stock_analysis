@@ -31,6 +31,7 @@ from api.v1.schemas.stocks import (
 from api.v1.schemas.history import WatchlistRequest, WatchlistResponse
 from api.v1.schemas.common import ErrorResponse
 from data_provider.us_index_mapping import normalize_us_hyphen_symbol
+from src.core.trading_calendar import infer_market_phase
 from src.services.market_symbol_utils import is_suffix_market_symbol
 from src.services.image_stock_extractor import (
     ALLOWED_MIME,
@@ -495,6 +496,15 @@ def get_stock_quote(stock_code: str) -> StockQuote:
             prev_close=result.get("prev_close"),
             volume=result.get("volume"),
             amount=result.get("amount"),
+            source=result.get("source"),
+            provider_timestamp=result.get("provider_timestamp"),
+            quote_date=result.get("quote_date"),
+            is_stale=result.get("is_stale"),
+            market_phase=(
+                infer_market_phase("cn").value
+                if re.fullmatch(r"(?:sh|sz|bj)?\d{6}", stock_code, re.IGNORECASE)
+                else None
+            ),
             update_time=result.get("update_time")
         )
         
